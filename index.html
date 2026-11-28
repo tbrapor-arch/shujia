@@ -827,10 +827,10 @@ const Dict = {
     let e = this.index.get(w); if (e === undefined) return null;
     if (typeof e === 'number') e = [e];
     const out = e.map(i => { const x = parseEntry(this.lines[i]); if (i >= this.wStart) x.wikt = 1; return x; });
-    if (w.length === 1) { ensureFreq(); return out.sort((x, y) => (x.proper - y.proper) || (pyPref(w, y) - pyPref(w, x)) || (isMinor(x) - isMinor(y)) || (readPref(y) - readPref(x)) || (rankOf(x.simp) - rankOf(y.simp))); }
+    if (w.length === 1) { ensureFreq(); return svLast(w, out.sort((x, y) => (x.proper - y.proper) || (pyPref(w, y) - pyPref(w, x)) || (isMinor(x) - isMinor(y)) || (readPref(y) - readPref(x)) || (rankOf(x.simp) - rankOf(y.simp)))); }
     // words with several readings (便宜, 东西, 结果, 妻子…): the usual one has more senses or the neutral tone
     const sc = e => ((WORD_PY[w] || WORD_PY[e.simp]) === e.pinyin ? 100 : 0) + e.defs.length + (/5/.test(e.pinyin) ? 0.5 : 0) - (isMinor(e) ? 50 : 0);
-    return out.sort((x, y) => (x.proper - y.proper) || (sc(y) - sc(x)));
+    return svLast(w, out.sort((x, y) => (x.proper - y.proper) || (sc(y) - sc(x))));
   },
   lookup(str) {
     const out = [];
@@ -923,6 +923,28 @@ const isMinor = e => (e.defs.length && e.defs.every(d => MINOR_RE.test(d))) ? 1 
 const REF_RE = /^(?:(?:old |Japanese |erhua |archaic |ancient )?variant of|see(?: also)?|same as|also written|used in|abbr\. for|abbr\. of|contraction of|equivalent to)\s+([^\s\[\],;|]+)(?:\|([^\s\[\],;]+))?\[([^\]]+)\]/i;
 const isRefDef = d => REF_RE.test(d);
 const isRefOnly = e => !!e.defs.length && e.defs.every(isRefDef);
+// a rare variant shape CC-CEDICT files under the simplified form it shares with its target (舖 铺 "variant of 鋪|铺[pu4]/store", 頟→额,
+// 拕→拖): once simplified, the reference points back at the headword itself. Looked up under that simplified form, it goes after the
+// real entries (never first, saved or read aloud in their place; 舖 tapped in a traditional book keeps it first), and its reference is
+// written with the shape named and the target's traditional side: "舖 : variant of 鋪[pu4]", not "variant of 铺" (variant of a
+// different character, 堡 pù → 鋪|铺, stays as it is)
+const VAR_RE = /^(?:old |Japanese |erhua |archaic |ancient )?variant of /i;
+const selfRef = (d, e) => { const m = VAR_RE.test(d) && d.match(REF_RE); return !!m && (m[2] || m[1]) === e.simp && m[1] !== e.trad; };
+const selfVarUnder = (w, e) => (w !== e.trad && !!e.defs.length && selfRef(e.defs[0], e)) ? 1 : 0;
+// hw: the headword shown above it (the pop-up of 舖 itself needs no "舖 :")
+const shapeDef = (d, e, hw) => selfRef(d, e) ? d.replace(REF_RE, (s, t, si, p) => `${hw === e.trad ? '' : e.trad + ' : '}${s.slice(0, s.indexOf(t))}${t}[${p}]`) : d;
+// such entries after the real ones; when one with senses of its own came first, the real entry with its reading takes its place (铺
+// stays pù: 鋪 pù "shop", not 鋪 pū). A bare pointer (殻 "variant of 殼|壳[qiao4]") never was a reading: charEntry already skipped it
+// and a bare pointer that is the headword's own shape, to an entry listed with it (着 着 zhe5 "variant of 著|着[zhe5]" beside 著 着 zhe5
+// "aspect particle"): same shape, reading and meaning, dropped
+function svLast(w, es) {
+  const fold = x => { if (x.trad !== w || !isRefOnly(x) || !x.defs.every(d => selfRef(d, x))) return false; const m = x.defs[0].match(REF_RE); return es.some(y => y !== x && y.trad === m[1] && !isRefOnly(y) && pyKey(y.pinyin) === pyKey(m[3])); };
+  if (es.some(fold)) es = es.filter(x => !fold(x));
+  if (!es.some(x => selfVarUnder(w, x))) return es;
+  const real = es.filter(x => !selfVarUnder(w, x)); if (!real.length) return es;
+  if (selfVarUnder(w, es[0]) && !isRefOnly(es[0])) { const i = real.findIndex(x => !x.proper && x.pinyin === es[0].pinyin); if (i > 0) real.unshift(...real.splice(i, 1)); }
+  return real.concat(es.filter(x => selfVarUnder(w, x)));
+}
 const pyKey = p => String(p || '').toLowerCase().replace(/u:/g, 'v').replace(/\s+/g, ' ').trim();
 // the entry a cross-reference points to (same reading when possible, never another bare cross-reference unless nothing else exists)
 function refTarget(d, from, depth = 0) {
@@ -938,8 +960,8 @@ function refTarget(d, from, depth = 0) {
 }
 // definitions with bare cross-references filled in, for lists and saved words: "variant of 暗淡[an4 dan4] = dim; faint; dull"
 function expandDefs(e, n = 3) {
-  if (!isRefOnly(e)) return e.defs;
-  return e.defs.map(d => { const t = refTarget(d, e); return t ? `${d} = ${t.e.defs.slice(0, n).join('; ')}` : d; });
+  if (!isRefOnly(e)) return e.defs.map(d => shapeDef(d, e));
+  return e.defs.map(d => { const t = refTarget(d, e), x = shapeDef(d, e); return t ? `${x} = ${t.e.defs.slice(0, n).join('; ')}` : x; });
 }
 // the entry for one character inside a word: the reading the word uses (恶 wù in 厌恶, 轧 yà in 碾轧), and a real meaning rather than
 // "variant of 額" (CC-CEDICT also files rare variant shapes under the simplified form: 頟→额, 拕→拖, 㨪→晃)
@@ -3218,8 +3240,8 @@ function openRef(w) {
 }
 function popBack() { const s = P.stack.pop(); if (!s) return; P.results = s.results; P.sel = s.sel; renderPop(); }
 // one definition line; a bare "variant of / see X" gets X's own meaning right under it
-function defHTML(d, e) {
-  let out = xrefPop(d);
+function defHTML(d, e, hw) {
+  let out = xrefPop(shapeDef(d, e, hw));
   if (isRefOnly(e)) { const t = refTarget(d, e); if (t) out += `<div class="vref">${t.e.defs.slice(0, 4).map(xrefPop).join('; ')}</div>`; }
   return out;
 }
@@ -3260,7 +3282,7 @@ function renderPop() {
   const isSaved = R.saved.has(main.simp);
   const ents = r.entries.slice(0, 6).map(e => {
     if (e.synthetic) return synthHTML(e);
-    const defs = e.defs.slice(0, 8).map(d => `<li>${defHTML(d, e)}</li>`).join('');
+    const defs = e.defs.slice(0, 8).map(d => `<li>${defHTML(d, e, r.word)}</li>`).join('');
     const formNote = (e.simp !== main.simp || e.trad !== main.trad) ? `<span class="hzv">${esc(e.simp === e.trad ? e.simp : e.simp + '｜' + e.trad)}</span>` : '';
     const tag = (e.proper ? '<span class="proper">nom propre</span>' : '') + (e.wikt ? '<span class="proper src" title="Mot absent de CC-CEDICT, définition du Wiktionnaire anglais">Wiktionnaire</span>' : '');
     return `<div class="ent"><div class="py">${pinyinHTML(e.pinyin)}${formNote}${tag}</div>

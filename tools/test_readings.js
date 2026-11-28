@@ -18,7 +18,7 @@ const root = path.join(__dirname, '..'), EXPECT = path.join(__dirname, 'test_rea
 
 // top-level declarations of the main script, by name (a statement runs until the next line that starts at column 0): those below, and
 // all of the pinyin-mode block (from PY_DEFAULT to annotate), where the rules live
-const NAMES = ('HAN DICT_VERSION WCLS Dict Words normZh wfreq segment goodPart cedictParts MINOR_RE pyPref READ_MAIN WORD_PY readPref isMinor REF_RE isRefDef isRefOnly ' +
+const NAMES = ('HAN DICT_VERSION WCLS Dict Words normZh wfreq segment goodPart cedictParts MINOR_RE pyPref READ_MAIN WORD_PY readPref isMinor REF_RE isRefDef isRefOnly VAR_RE selfRef selfVarUnder svLast ' +
   'pyKey refTarget charEntry CTX_READ partEntry parseEntry MARKS syllable FREQ ensureFreq RANK_STR HSK_STR rankOf bestOf VARIANTS isIdiom OLD_SENSE_RE hitResults hitSoloRead').split(' ');
 function load(file) {
   const html = fs.readFileSync(file, 'utf8');
