@@ -274,7 +274,10 @@ zhe5 他笑着说|zhe5 门开着|zhe5 你等着|zhe5 他看着我|zhe5 先凑合
 zhe5 他走着走着就到了|zhe5 你听着|zhe5 墙上挂着一幅画|zhe5 她抱着孩子哭|zhe5 我正忙着呢|zhe5 他躺着看电视|zhe5 灯亮着
 zhe5t 他笑著說|zhe5t 門開著|zhao2 他找/着了|zhao2l 钥匙找着了吗|zhe5 她们说着笑着|zhe5 你瞧着吧
 zhao2 里面传出一个男人粗野的笑声：“着急死了。”|zhao2 他着急死了|zhao2 别着急|zhao2 “着火了！”|zhe5 他看着急得哭了的孩子|zhe5 等着急救
-zhe5 说着急忙跑了|zhe5 跟着急行军`,
+zhe5 说着急忙跑了|zhe5 跟着急行军
+zhao2 “你见着她了？”男人说。|zhao2 “见着了。”|zhao2 没见着她|zhao2 没找着钥匙|zhao2 我找着他了|zhao2 吓着她了|zhao2 别冻着孩子|zhao2 一见着他就笑
+zhao2 见着面了|zhao2 别累着自己|zhe5 他看着她笑了|zhe5 拿着书走了|zhe5 带着孩子来了|zhe5 抱着她哭了|zhe5 你带着钥匙了吗|zhe5 他摸着黑走了
+zhe5 他没拿着书|zhe5 别饿着肚子|zhe5 他拿着刀了`,
     held: `
 zhao2 你猜着了吗|zhao2 我终于找着了他|zhao2 小心别烫着了|zhao2 他着了急|zhe5 他们一直看着|zhe5 她哭着跑了|zhao2 这下可算让我逮着了|zhe5 门口站着一个人|zhe5 他捂着脸|zhao2 夜里冻着了|zhao2 这孩子吓着了|zhe5 他们说着话|zhao2 我睡不着|zhe5 手里攥着钱|zhao2t 你猜著了嗎|zhe5t 他們一直看著|zhao2 他摸着了开关|zhe5 我等着你` },
   冲: { dev: `

@@ -3704,6 +3704,10 @@ const SOLO_DET = /^[这那哪各每某多几一二两三四五六七八九十百
 const SOLO_DEG = new Set('很 太 挺 真 好 有点 有些 特别 非常 这么 那么 太过 更 最 越'.split(' ')); // 恩越重来情越深: zhòng
 const LIAO_V = new Set([...'跑走逃躲吃喝忘受做干办去来用拿管救帮治改写说看睡活熬撑挺扛顶打回到动搬修养嫁离留停交买卖花记找见够']), LIAO_OBJ = new Set('这么 那么 这么多 那么多 多少 多久 什么 这个 那个 这些 那些 一辈子'.split(' '));
 const ZHAO_V = new Set([...'找猜摸碰冻吓累饿烧烫见逮抓赶够闻买借撞砸淋熏呛噎磕绊扎咬蛰点']);
+// 着 zháo with an object (ZHAO_OBJ: never "holding / keeping on" with one, unlike 摸着黑, 饿着肚子, 赶着去, 淋着雨走), ZHAO_HURT: a harm
+// warned against after 别
+const ZHAO_OBJ = new Set([...'见找猜碰冻吓累烫逮抓够闻买借撞砸磕绊扎咬蛰点烧摔伤']), ZHAO_HURT = new Set([...'冻吓累烫伤摔碰撞磕绊扎咬蛰砸']);
+const zhaoObj = n => !!n && n !== SOLO_CUT && n.length <= 3 && (SOLO_PRON.test(n) || !vlike(n)), soloEnd = x => !x || SOLO_PART.test(x);
 const TOWARD_MOVE = /^(了|过|来|去|过来|过去|进|出|上|下|向|着|冲)/;
 const ZHANG_DEG = new Set('真 挺 很 特别 非常 太 这么 那么 可 蛮 越来越 十分 相当 比较 有点 还'.split(' '));
 const ZHANG_WHO = /^(妈|爸|妈妈|爸爸|爹|娘|父亲|母亲|爷爷|奶奶|姥姥|姥爷|外公|外婆|哥|哥哥|姐|姐姐|弟弟|妹妹|叔叔|舅舅|姑姑|阿姨|老爸|老妈|明星)$/;
@@ -3748,9 +3752,13 @@ const SOLO_READ = {
   // as often (你干脆走得了, 实在不行就卖得了, 就这么办得了): after 得 only before 吗, a person or an amount
   了: (p, n, pp) => LIAO_V.has(pp) && n !== SOLO_CUT && (p === '不' ? !n || SOLO_PART.test(n) || SOLO_PRON.test(n) || LIAO_OBJ.has(n) : p === '得' && (/^[吗么]$/.test(n) || SOLO_PRON.test(n) || LIAO_OBJ.has(n))) ? 'liao3' : null,
   // 着: zháo "reach, hit" before 了 after a verb of reaching or hurting (找着了, 猜着了, 冻着了; not 先凑合用着了, 车停着了: zhe), in 着了火 /
-  // 着了凉 / 着了魔, and at the end after V得 / V不 (睡得着吗, 饿不着); else zhe
-  着: (p, n, pp, nn) => n === SOLO_CUT ? null : (n === '了' && (ZHAO_V.has(p) || (nn !== SOLO_CUT && /^(火|凉|魔|道|道儿|迷)$/.test(nn))))
-    || ((p === '得' || p === '不') && LIAO_V.has(pp) && (!n || SOLO_PART.test(n))) ? 'zhao2' : null,
+  // 着了凉 / 着了魔, and at the end after V得 / V不 (睡得着吗, 饿不着); also with an object when the 了 closes the clause right after it
+  // (见着她了, 吓着她了, 找着他了; not 看着她笑了, 拿着书走了, 抱着她哭了: another verb comes first), after 没 (没见着她, 没找着钥匙), a harm
+  // after 别 (别冻着孩子, 别吓着她), and after 见 always (见 takes no durative 着: 一见着他就笑, 没见着人); else zhe
+  着: (p, n, pp, nn, n3) => n === SOLO_CUT ? null : (n === '了' && (ZHAO_V.has(p) || (nn !== SOLO_CUT && /^(火|凉|魔|道|道儿|迷)$/.test(nn))))
+    || ((p === '得' || p === '不') && LIAO_V.has(pp) && (!n || SOLO_PART.test(n))) || p === '见'
+    || (ZHAO_OBJ.has(p) && zhaoObj(n) && nn === '了' && soloEnd(n3)) || (ZHAO_OBJ.has(p) && /^没有?$/.test(pp) && (soloEnd(n) || (zhaoObj(n) && soloEnd(nn))))
+    || (ZHAO_HURT.has(p) && /别$/.test(pp) && (soloEnd(n) || (zhaoObj(n) && (soloEnd(nn) || nn === '了')))) ? 'zhao2' : null,
   // 冲: chòng "towards, at" before a person who is then looked at or spoken to (冲我笑, 冲他喊了一声, 冲我们挥手; not 冲我来了, 冲他冲过去:
   // a motion, unclear), and "blunt, strong" at the end after a degree word (说话太冲, 这酒挺冲的); else chōng
   // (only when what follows the person is a verb: 你去冲你的咖啡, 用凉水冲他的伤口 chōng; nor 他们真冲了出去, 就这么冲了上去;
