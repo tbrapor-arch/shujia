@@ -877,6 +877,11 @@ function normZh(str, isTrad) {
   return out;
 }
 const wfreq = w => { const f = Words.f(w); if (f) return f; if (Dict.index && Dict.index.has(w)) return w.length === 1 ? 20 : 3; return 0; };
+// a rare filler of jieba's list (class x, three characters or more, in neither dictionary: 急死了 3, 一压在 3) must not take the second
+// character of a common word: one part fewer was enough (着急死了 → 着 zhe + 急死了, not 着急 + 死 + 了); elsewhere it stays (干得了 liǎo).
+// (a words.txt without classes: any rare word of three characters or more absent from the dictionaries, so old data reads the same)
+const isFiller = w => w.length > 2 && Words.f(w) < 10 && (!Words.pos || Words.cls(w) === 'x') && !(Dict.index && Dict.index.has(w));
+const fillerCut = (ns, i, L) => i > 0 && L > 2 && Words.f(ns.slice(i - 1, i + 1)) >= 100 && isFiller(ns.slice(i, i + L));
 // most probable segmentation (jieba-style dynamic programming); returns [start, end] pairs
 function segment(ns) {
   const n = ns.length, best = new Float64Array(n + 1), nxt = new Int32Array(n);
@@ -884,7 +889,7 @@ function segment(ns) {
   for (let i = n - 1; i >= 0; i--) {
     let bs = -Infinity, bj = i + 1;
     for (let L = 1; L <= Math.min(8, n - i); L++) {
-      let f = wfreq(ns.slice(i, i + L)); if (!f) { if (L > 1) continue; f = 1; }
+      let f = fillerCut(ns, i, L) ? 0 : wfreq(ns.slice(i, i + L)); if (!f) { if (L > 1) continue; f = 1; }
       const sc = Math.log(f) - lt + best[i + L]; if (sc > bs) { bs = sc; bj = i + L; }
     }
     best[i] = bs; nxt[i] = bj;

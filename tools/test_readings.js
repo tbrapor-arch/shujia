@@ -18,7 +18,7 @@ const root = path.join(__dirname, '..'), EXPECT = path.join(__dirname, 'test_rea
 
 // top-level declarations of the main script, by name (a statement runs until the next line that starts at column 0): those below, and
 // all of the pinyin-mode block (from PY_DEFAULT to annotate), where the rules live
-const NAMES = ('HAN DICT_VERSION WCLS Dict Words normZh wfreq segment goodPart cedictParts MINOR_RE pyPref READ_MAIN WORD_PY readPref isMinor REF_RE isRefDef isRefOnly VAR_RE selfRef selfVarUnder svLast ' +
+const NAMES = ('HAN DICT_VERSION WCLS Dict Words normZh wfreq isFiller fillerCut segment goodPart cedictParts MINOR_RE pyPref READ_MAIN WORD_PY readPref isMinor REF_RE isRefDef isRefOnly VAR_RE selfRef selfVarUnder svLast ' +
   'pyKey refTarget charEntry CTX_READ partEntry parseEntry MARKS syllable FREQ ensureFreq RANK_STR HSK_STR rankOf bestOf VARIANTS isIdiom OLD_SENSE_RE hitResults hitSoloRead').split(' ');
 function load(file) {
   const html = fs.readFileSync(file, 'utf8');
@@ -272,7 +272,9 @@ zhao2 他睡得着吗|zhao2 这孩子饿不着|zhao2 东西买着了|zhao2 他�
 zhao2 这回可让我逮着了|zhao2 灯一下就点着了|zhao2t 我找著了|zhao2t 他著了涼|zhao2 让他抓着了|zhao2 你烫着了吗|zhao2 他着了道儿
 zhe5 他笑着说|zhe5 门开着|zhe5 你等着|zhe5 他看着我|zhe5 先凑合用着了|zhe5 他拿着一本书|zhe5 外面下着雨
 zhe5 他走着走着就到了|zhe5 你听着|zhe5 墙上挂着一幅画|zhe5 她抱着孩子哭|zhe5 我正忙着呢|zhe5 他躺着看电视|zhe5 灯亮着
-zhe5t 他笑著說|zhe5t 門開著|zhao2 他找/着了|zhao2l 钥匙找着了吗|zhe5 她们说着笑着|zhe5 你瞧着吧`,
+zhe5t 他笑著說|zhe5t 門開著|zhao2 他找/着了|zhao2l 钥匙找着了吗|zhe5 她们说着笑着|zhe5 你瞧着吧
+zhao2 里面传出一个男人粗野的笑声：“着急死了。”|zhao2 他着急死了|zhao2 别着急|zhao2 “着火了！”|zhe5 他看着急得哭了的孩子|zhe5 等着急救
+zhe5 说着急忙跑了|zhe5 跟着急行军`,
     held: `
 zhao2 你猜着了吗|zhao2 我终于找着了他|zhao2 小心别烫着了|zhao2 他着了急|zhe5 他们一直看着|zhe5 她哭着跑了|zhao2 这下可算让我逮着了|zhe5 门口站着一个人|zhe5 他捂着脸|zhao2 夜里冻着了|zhao2 这孩子吓着了|zhe5 他们说着话|zhao2 我睡不着|zhe5 手里攥着钱|zhao2t 你猜著了嗎|zhe5t 他們一直看著|zhao2 他摸着了开关|zhe5 我等着你` },
   冲: { dev: `
