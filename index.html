@@ -2481,6 +2481,7 @@ async function openBook(id) {
   if (my !== openSeq) return; // another book was opened, or the reader closed, meanwhile
   if (!book || !file) { toast(isEp(book) && Pod.token() ? (isTv(book) ? 'Sous-titres introuvables, y compris dans le dépôt (pas de connexion ?).' : 'Transcription introuvable, y compris dans le dépôt (pas de connexion ?).') : Sync.connected() ? 'Fichier introuvable, y compris sur Google Drive.' : 'Ce livre est sur un autre appareil : connecte Google Drive pour le récupérer.'); return; }
   closeReader(true, true);
+  R.opening = true; // no position is measured or saved until restorePos has put the reader back
   show('reader');
   const bookEl = $('#book'); bookEl.replaceChildren(h('div', { class: 'loading' }, 'Ouverture du livre…'));
   $('#r-title').textContent = book.title; $('#r-chap').textContent = '';
@@ -2502,7 +2503,7 @@ async function openBook(id) {
   if (my !== openSeq) return;
   addPrepButtons();
   linesApply(); // before the position: the rows' heights depend on the pinyin / English switches
-  restorePos();
+  R.opening = false; restorePos();
   if (settings.pinyin) startPinyin();
   if (settings.vocabHl) VH.start();
   LP.start();
@@ -2510,11 +2511,12 @@ async function openBook(id) {
 function closeReader(silent, opening) {
   if (!opening) openSeq++; // a book still loading must not reopen the reader
   cancelAnimationFrame(scrollRAF); clearTimeout(R.saveTimer);
+  if (R.book) savePos(); // the last position measured, before the classes below change every height
+  Hold.drop(); R.opening = false;
   $('#book').classList.remove('cv');
   VH.stop(); Goal.reset(); $('#r-pct').hidden = true;
   pyObs && pyObs.disconnect(); pyObs = null; $('#book').classList.remove('py-on');
   LP.stop(); $('#book').classList.remove('lines', 'l-nopy', 'l-en-tap', 'l-en-off');
-  if (R.book) savePos(true);
   endPeek(); R.pending = null; ttsStop(true); paStop(); tvSetup(null); // the YouTube player is destroyed with the bar
   hidePop();
   if (R.data) R.data.urls.forEach(u => URL.revokeObjectURL(u));
@@ -2526,12 +2528,31 @@ function closeReader(silent, opening) {
 }
 function restorePos() {
   const p = R.book && R.book.pos; const secs = R.data.sections;
-  if (!p || !secs[p.s]) { window.scrollTo(0, 0); onScroll(); return; }
-  const at = p.c != null ? Goal.blockAt(p.c) : null;
-  const go = at ? () => { const r = at.el.getBoundingClientRect(); window.scrollTo(0, r.top + scrollY + at.f * r.height - barH() - 2); }
-    : () => { const el = secs[p.s].el; const top = el.getBoundingClientRect().top + scrollY; window.scrollTo(0, top + p.r * el.offsetHeight - barH()); };
-  go(); requestAnimationFrame(() => { go(); onScroll(); });
+  if (!p || !secs[p.s]) { Hold.drop(); window.scrollTo(0, 0); onScroll(); return; }
+  // the character offset, kept at the top while the layout settles (rubies, fonts, real heights of the chapters above)
+  Hold.set(p.c != null ? p.c : R.data.before[p.s] + p.r * secs[p.s].len);
+  requestAnimationFrame(() => { Hold.again(); onScroll(); });
 }
+// scroll so that character offset c sits at the top of the text, as Goal.posOnScreen reads it; returns the new scrollY
+function anchorTo(c) {
+  const at = Goal.blockAt(c); if (!at) return scrollY;
+  const r = at.el.getBoundingClientRect(); window.scrollTo(0, r.top + scrollY + at.f * r.height - barH() - 2); return scrollY;
+}
+// the reading point held while the user has not moved: on opening, and around anything that changes heights (pīn, lines, text size,
+// resize). Any change of the book's height brings the same character back to the top, unless something else has scrolled meanwhile
+// (the user, the app, or the browser's own scroll anchoring, which keeps the place by itself): then the hold ends. While it holds,
+// onScroll records the held character, never a place measured in a layout that is still moving (a reload landed 2 % further on).
+const Hold = {
+  ro: null,
+  set(c) { if (!R.data || c == null || !isFinite(c)) return; R.hold = { c, y: anchorTo(c) }; if (!this.ro) { this.ro = new ResizeObserver(() => this.again()); this.ro.observe($('#book')); } },
+  again() {
+    const h = R.hold; if (!h || !R.data || $('#reader').hidden) return;
+    if (Math.abs(scrollY - h.y) > 2) { this.drop(); return; }
+    h.y = anchorTo(h.c);
+  },
+  drop() { R.hold = null; }
+};
+for (const ev of ['wheel', 'touchmove', 'keydown']) addEventListener(ev, () => Hold.drop(), { capture: true, passive: true });
 // the reader's top bar, plus the TV picture when it sits above the text (phone width, not reduced)
 const barH = () => $('.rbar').offsetHeight + tvInset() + 12;
 function currentSection() {
@@ -2830,15 +2851,23 @@ async function showJournal() {
 }
 let scrollRAF = 0;
 function onScroll() {
-  if (!R.data || $('#reader').hidden) return;
+  if (!R.data || R.opening || $('#reader').hidden) return;
+  const book = R.book;
   cancelAnimationFrame(scrollRAF);
   scrollRAF = requestAnimationFrame(() => {
-    const si = currentSection(); R.cur = si;
-    const el = R.data.sections[si].el; const rect = el.getBoundingClientRect();
-    const r = Math.min(1, Math.max(0, (barH() - rect.top) / Math.max(1, el.offsetHeight)));
-    const c = Goal.posOnScreen(R.data.before[si] + r * R.data.sections[si].len), prog = Math.min(1, c / R.data.total);
+    // measured in the frame: the reader may have been hidden (生词 tapped during a fling: all heights 0, the last chapter) or closed since
+    if (!R.data || R.book !== book || R.opening || $('#reader').hidden) return;
+    if (R.hold && Math.abs(scrollY - R.hold.y) > 2) Hold.drop(); // the user or the app scrolled: measure again
+    let si, r, c;
+    if (R.hold) { c = R.hold.c; si = 0; while (si + 1 < R.data.before.length && R.data.before[si + 1] <= c) si++; r = Math.min(1, Math.max(0, (c - R.data.before[si]) / Math.max(1, R.data.sections[si].len))); }
+    else {
+      si = currentSection(); const el = R.data.sections[si].el, rect = el.getBoundingClientRect();
+      r = Math.min(1, Math.max(0, (barH() - rect.top) / Math.max(1, el.offsetHeight)));
+      c = Goal.posOnScreen(R.data.before[si] + r * R.data.sections[si].len);
+      Track.step(c); // not on a held place: a layout change is not reading
+    }
+    R.cur = si; const prog = Math.min(1, c / R.data.total);
     const g = Goal.status(c), chap = chapterOf(si).label;
-    Track.step(c);
     if (g) $('#r-chap').replaceChildren(h('span', { class: 'goal' }, g), ' · ' + chap); else $('#r-chap').textContent = chap;
     $('#r-prog').style.width = (prog * 100).toFixed(1) + '%';
     const pe = $('#r-pct'); pe.hidden = false; pe.textContent = Math.floor(prog * 100) + ' %';
@@ -2895,11 +2924,22 @@ const Goal = {
     if (k < 0) k = L.length - 1; if (k < 0) return null;
     const ab = L.byEl.get(L[k].el); return { el: L[k].el, f: Math.max(0, Math.min(1, (c - ab[0]) / Math.max(1, ab[1] - ab[0]))) };
   },
+  // the paragraph at height y on screen, among those of the chapter there (a binary search on their tops: the gap between two paragraphs,
+  // a heading margin or an image gives the end of the one above, not a guess from the chapter's pixel height, which pīn rubies added only
+  // near the screen distort: such a guess was then restored through blockAt to another place)
+  blockNear(y) {
+    const L = this.paraEnds(), si = currentSection(), a = R.data.before[si], b = a + R.data.sections[si].len;
+    let lo = 0, hi = L.length; while (lo < hi) { const m = (lo + hi) >> 1; if (L[m].off > a) hi = m; else lo = m + 1; }
+    const i0 = lo; lo = i0; hi = L.length; while (lo < hi) { const m = (lo + hi) >> 1; if (L[m].off > b) hi = m; else lo = m + 1; }
+    const i1 = lo - 1; if (i1 < i0) return null;
+    lo = i0; hi = i1; let k = i0;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (L[m].el.getBoundingClientRect().top <= y) { k = m; lo = m + 1; } else hi = m - 1; }
+    const el = L[k].el, ab = L.byEl.get(el), r = el.getBoundingClientRect();
+    return { el, ab, f: Math.max(0, Math.min(1, (y - r.top) / Math.max(1, r.height))) };
+  },
   posOnScreen(fallback) {
-    const y = barH() + 2, book = $('#book'), hit = document.elementsFromPoint(innerWidth / 2, y).find(e => book.contains(e) && e !== book);
-    const bl = hit && hit.closest(BLOCK_SEL); const ab = bl && this.paraEnds().byEl.get(bl);
-    if (!ab) return fallback;
-    const r = bl.getBoundingClientRect(); return ab[0] + Math.max(0, Math.min(1, (y - r.top) / Math.max(1, r.height))) * (ab[1] - ab[0]);
+    const x = this.blockNear(barH() + 2);
+    return x ? x.ab[0] + x.f * (x.ab[1] - x.ab[0]) : fallback;
   },
   status(pos) {
     const bs = this.compute(); if (!bs) { this.mark(-1); return ''; }
@@ -4003,21 +4043,13 @@ function cvEstimate() {
   secs.forEach((s, i) => { if (near[i] < 0) s.el.style.containIntrinsicBlockSize = `auto ${px(i)}px`; });
 }
 let cvT = 0;
-addEventListener('resize', () => { clearTimeout(cvT); cvT = setTimeout(() => { if (R.data && !$('#reader').hidden) keepPlace(cvEstimate); }, 250); });
+addEventListener('resize', () => { if (R.data && !R.opening && !$('#reader').hidden && !R.hold && R.pending) Hold.set(R.pending.c); clearTimeout(cvT); cvT = setTimeout(() => { if (R.data && !$('#reader').hidden) keepPlace(cvEstimate); }, 250); });
 function keepPlace(fn) {
-  if (!R.data || $('#reader').hidden) return fn();
-  // anchor on the paragraph at the top of the screen (exact), else on the section (proportional)
-  const y = barH() + 2, book = $('#book'), hit = document.elementsFromPoint(innerWidth / 2, y).find(e => book.contains(e) && e !== book);
-  const bl = hit ? hit.closest(BLOCK_SEL) : null;
-  if (bl && bl.closest('section')) {
-    const r0 = bl.getBoundingClientRect(), f = (y - r0.top) / Math.max(1, r0.height);
-    fn();
-    const r1 = bl.getBoundingClientRect(); window.scrollTo(0, r1.top + scrollY + f * r1.height - y); return;
-  }
-  const si = currentSection(), el = R.data.sections[si].el;
-  const r = el ? (barH() - el.getBoundingClientRect().top) / Math.max(1, el.offsetHeight) : 0;
+  if (!R.data || R.opening || $('#reader').hidden) return fn();
+  // anchor on the character at the top of the screen (the one already held, if any), and hold it while the new layout settles
+  const c = R.hold ? R.hold.c : Goal.posOnScreen(null);
   fn();
-  if (el) window.scrollTo(0, el.getBoundingClientRect().top + scrollY + r * el.offsetHeight - barH());
+  Hold.set(c);
 }
 function startPinyin() {
   if (!R.data || !settings.pinyin) return;
@@ -6151,7 +6183,7 @@ const SAMPLE = `第一章 雨天
   // back in the foreground: same refresh (at most every 10 minutes)
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Pod.on()) podAuto(); });
   try { if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost') && document.querySelector('link[rel=manifest]')) { const hadController = !!navigator.serviceWorker.controller; navigator.serviceWorker.register('sw.js').then(reg => { const up = () => reg && reg.update && reg.update().catch(() => {}); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') up(); }); setInterval(up, 30 * 60 * 1000); }).catch(() => {});
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadController) return; if (R.book || topLayer() || Sync.busy || importing) toast('Nouvelle version de l\'appli disponible.', { label: 'Recharger', fn: () => location.reload() }); else location.reload(); }); } } catch {}
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadController) return; if (R.book || topLayer() || Sync.busy || importing) toast('Nouvelle version de l\'appli disponible.', { label: 'Recharger', fn: () => { savePos(); location.reload(); } }); else location.reload(); }); } } catch {}
 })();
 </script>
 
