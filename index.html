@@ -2536,23 +2536,27 @@ function restorePos() {
 // scroll so that character offset c sits at the top of the text, as Goal.posOnScreen reads it; returns the new scrollY
 function anchorTo(c) {
   const at = Goal.blockAt(c); if (!at) return scrollY;
-  const r = at.el.getBoundingClientRect(); window.scrollTo(0, r.top + scrollY + at.f * r.height - barH() - 2); return scrollY;
+  const r = at.el.getBoundingClientRect(); Hold.self = true; try { window.scrollTo(0, r.top + scrollY + at.f * r.height - barH() - 2); } finally { Hold.self = false; } return scrollY;
 }
 // the reading point held while the user has not moved: on opening, and around anything that changes heights (pīn, lines, text size,
-// resize). Any change of the book's height brings the same character back to the top, unless something else has scrolled meanwhile
-// (the user, the app, or the browser's own scroll anchoring, which keeps the place by itself): then the hold ends. While it holds,
-// onScroll records the held character, never a place measured in a layout that is still moving (a reload landed 2 % further on).
+// resize). Any change of the book's height brings the same character back to the top. The hold ends only on a gesture of the user
+// (a swipe, the wheel, a key, a mouse click) or a jump made by the app (table of contents, peek, audio): not when the scroll merely
+// moved by itself, as the browser's scroll anchoring does while a cold start settles (fonts, dictionary, pīn rubies above, real
+// heights of the chapters above): ending the hold there left the place to the browser, and a reload after Android closed the app
+// landed ~1 % further on. While it holds, onScroll records the held character, never a place measured in a layout still moving.
 const Hold = {
-  ro: null,
+  ro: null, self: false, gestAt: -1e9, // gestAt: the user's last swipe / wheel / key (a fling scrolls on after the finger has left)
   set(c) { if (!R.data || c == null || !isFinite(c)) return; R.hold = { c, y: anchorTo(c) }; if (!this.ro) { this.ro = new ResizeObserver(() => this.again()); this.ro.observe($('#book')); } },
   again() {
     const h = R.hold; if (!h || !R.data || $('#reader').hidden) return;
-    if (Math.abs(scrollY - h.y) > 2) { this.drop(); return; }
     h.y = anchorTo(h.c);
   },
-  drop() { R.hold = null; }
+  drop() { R.hold = null; },
+  gesture() { this.gestAt = performance.now(); this.drop(); },
+  flinging() { return performance.now() - this.gestAt < 3000; }
 };
-for (const ev of ['wheel', 'touchmove', 'keydown']) addEventListener(ev, () => Hold.drop(), { capture: true, passive: true });
+for (const ev of ['wheel', 'touchmove', 'keydown']) addEventListener(ev, () => Hold.gesture(), { capture: true, passive: true });
+addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') Hold.gesture(); }, { capture: true, passive: true }); // the scrollbar
 // the reader's top bar, plus the TV picture when it sits above the text (phone width, not reduced)
 const barH = () => $('.rbar').offsetHeight + tvInset() + 12;
 function currentSection() {
@@ -2600,8 +2604,9 @@ const Track = {
   }
 };
 for (const [obj, fn] of [[window, 'scrollTo'], [Element.prototype, 'scrollIntoView']]) {
-  const orig = obj[fn]; obj[fn] = function (...a) { Track.jumpAt = performance.now(); return orig.apply(this, a); };
+  const orig = obj[fn]; obj[fn] = function (...a) { Track.jumpAt = performance.now(); if (!Hold.self) Hold.drop(); return orig.apply(this, a); };
 }
+{ const orig = window.scrollBy; window.scrollBy = function (...a) { Hold.drop(); return orig.apply(this, a); }; } // audio follow, pinned pop-up: not a jump
 /* ================= thematic vocabulary (the user's own reference book, imported from OCR text; private: device + Drive) ================= */
 // paused: no tab, no Drive sync. Data already on the device or in Drive is left untouched; set to true to bring the module back.
 const THEMES_ON = false;
@@ -2857,7 +2862,7 @@ function onScroll() {
   scrollRAF = requestAnimationFrame(() => {
     // measured in the frame: the reader may have been hidden (生词 tapped during a fling: all heights 0, the last chapter) or closed since
     if (!R.data || R.book !== book || R.opening || $('#reader').hidden) return;
-    if (R.hold && Math.abs(scrollY - R.hold.y) > 2) Hold.drop(); // the user or the app scrolled: measure again
+    if (R.hold && Hold.flinging() && Math.abs(scrollY - R.hold.y) > 2) Hold.drop(); // a fling still moving after a resize held the place
     let si, r, c;
     if (R.hold) { c = R.hold.c; si = 0; while (si + 1 < R.data.before.length && R.data.before[si + 1] <= c) si++; r = Math.min(1, Math.max(0, (c - R.data.before[si]) / Math.max(1, R.data.sections[si].len))); }
     else {
@@ -4043,7 +4048,7 @@ function cvEstimate() {
   secs.forEach((s, i) => { if (near[i] < 0) s.el.style.containIntrinsicBlockSize = `auto ${px(i)}px`; });
 }
 let cvT = 0;
-addEventListener('resize', () => { if (R.data && !R.opening && !$('#reader').hidden && !R.hold && R.pending) Hold.set(R.pending.c); clearTimeout(cvT); cvT = setTimeout(() => { if (R.data && !$('#reader').hidden) keepPlace(cvEstimate); }, 250); });
+addEventListener('resize', () => { if (R.data && !R.opening && !$('#reader').hidden && !R.hold && R.pending && !Hold.flinging()) Hold.set(R.pending.c); clearTimeout(cvT); cvT = setTimeout(() => { if (R.data && !$('#reader').hidden) keepPlace(cvEstimate); }, 250); });
 function keepPlace(fn) {
   if (!R.data || R.opening || $('#reader').hidden) return fn();
   // anchor on the character at the top of the screen (the one already held, if any), and hold it while the new layout settles
