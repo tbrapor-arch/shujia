@@ -1,15 +1,21 @@
 // 书架 service worker: the app works offline once opened
-const V = 'shujia-17968208';
+const V = 'shujia-20261212-1';
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 // libraries and data never change under the same address: they live in a cache kept across updates, filled at install so the app opens books offline
-const STATIC = 'shujia-static-1';
-const LIBS = ['https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js', 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
+const STATIC = 'shujia-static-2';
+const LIBS = ['lib/jszip.min.js', 'lib/pdf.min.js',
   'lib/pdf.worker.min.js', 'lib/mobi.js', 'lib/fb2.js', 'lib/fflate.js', 'data/cmaps.json'];
 self.addEventListener('install', e => {
   // cache: 'reload' = straight from the server, never a stale copy from the browser's HTTP cache
-  e.waitUntil(Promise.all([caches.open(V).then(c => c.addAll(CORE.map(u => new Request(u, { cache: 'reload' })))),
-    caches.open(STATIC).then(c => Promise.all(LIBS.map(u => c.match(u).then(hit => hit || c.add(u)).catch(() => {}))))]));
-  self.skipWaiting();
+  // Keep the previous worker active if an essential reader dependency is missing.
+  e.waitUntil(Promise.all([
+    caches.open(V).then(c => c.addAll(CORE.map(u => new Request(u, { cache: 'reload' })))),
+    caches.open(STATIC).then(async c => {
+      const missing = [];
+      for (const url of LIBS) if (!(await c.match(url))) missing.push(url);
+      if (missing.length) await c.addAll(missing);
+    })
+  ]).then(() => self.skipWaiting()));
 });
 // only this app's own old caches: the other apps on tbrapor-arch.github.io share the same cache storage
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('shujia-') && k !== V && k !== STATIC).map(k => caches.delete(k))))); self.clients.claim(); });
@@ -33,5 +39,5 @@ self.addEventListener('fetch', e => {
   }
   // any other origin is left to the network: podcast audio streams (range requests), the GitHub API and YouTube (its API
   // script and embedded player, TV tab) are never cached here
-  if (u.hostname === 'cdnjs.cloudflare.com' || u.hostname === 'fonts.googleapis.com' || u.hostname === 'fonts.gstatic.com') e.respondWith(cacheFirst(req));
+  if (u.hostname === 'fonts.googleapis.com' || u.hostname === 'fonts.gstatic.com') e.respondWith(cacheFirst(req));
 });
