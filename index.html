@@ -760,6 +760,14 @@ const DB = (() => {
       });
     },
     // deletion marks for sync, written one after another so two quick deletions can't erase each other's mark
+    saveTomb(map, snapshot) {
+      return (tombQ = tombQ.catch(() => {}).then(async () => {
+        const merged = { ...map }, latest = await this.get('kv', 'tomb');
+        for (const [id, at] of Object.entries(latest?.map || {}))
+          if (at > (snapshot[id] || 0)) merged[id] = Math.max(merged[id] || 0, at);
+        await this.put('kv', { k: 'tomb', map: merged });
+      }));
+    },
     tomb(ks) {
       return (tombQ = tombQ.catch(() => {}).then(async () => {
         const t = (await this.get('kv', 'tomb')) || { k: 'tomb', map: {} }; const now = Date.now();
@@ -1218,10 +1226,38 @@ async function importTxt(file) {
   const first = text.split('\n').map(s => s.trim()).find(Boolean) || '';
   return { format: 'txt', title: n.title || first.slice(0, 30), author: n.author, isbn: '', publisher: '', date: '', lang: 'zh', description: '', cover: null };
 }
-let importing = 0;
+// New books carry a content hash. Compare older local files lazily, even after a rename.
+// Avoid allocating the whole file for very large scans on mobile.
+async function bookDigest(blob) {
+  if (blob.size > 64 * 1024 * 1024 || !globalThis.crypto?.subtle) return '';
+  const bytes = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+  return Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('');
+}
+async function sameBook(books, file, digest) {
+  for (const b of books) {
+    if (isEp(b) || b.size !== file.size) continue;
+    if (digest && b.sha256) {
+      if (digest === b.sha256) return b;
+      continue;
+    }
+    const saved = await DB.get('files', b.id);
+    if (!saved?.blob || saved.blob.size !== file.size) continue;
+    let equal = true;
+    const step = 1024 * 1024;
+    for (let i = 0; i < file.size; i += step) {
+      const [a, z] = await Promise.all([saved.blob, file].map(async f => new Uint8Array(await f.slice(i, i + step).arrayBuffer())));
+      if (a.some((x, j) => x !== z[j])) { equal = false; break; }
+    }
+    if (equal) return b;
+  }
+}
+let importing = 0, importQueue = Promise.resolve();
 async function importFiles(files) {
   importing++;
-  try { await importFilesNow(files); } finally { importing--; }
+  const batch = Array.from(files);
+  const run = importQueue.then(() => importFilesNow(batch));
+  importQueue = run.catch(() => {});
+  try { await run; } finally { importing--; }
 }
 async function importFilesNow(files) {
   let addedEp = 0, addedTv = 0;
@@ -1241,8 +1277,9 @@ async function importFilesNow(files) {
       const ep = meta.format === 'podcast'; // a podcast episode: same storage as a book, shown only in the Podcasts tab
       if (!ep) Object.assign(meta, cleanMeta(meta.title, meta.author)); // the feed's title is kept exactly
       const all = await DB.all('books');
-      const existing = ep ? all.find(b => isEp(b) && epKey(b) === epKey(meta)) : all.find(b => !isEp(b) && b.title === meta.title && b.size === file.size);
-      if (existing) { toast(ep ? `« ${meta.title} » est déjà dans tes épisodes.` : `« ${meta.title} » est déjà dans ta bibliothèque.`); continue; }
+      if (!ep) meta.sha256 = await bookDigest(file);
+      const existing = ep ? all.find(b => isEp(b) && epKey(b) === epKey(meta)) : await sameBook(all, file, meta.sha256);
+      if (existing) { toast(ep ? `« ${meta.title} » est déjà dans tes épisodes.` : `« ${existing.title} » est déjà dans ta bibliothèque.`); continue; }
       if (ep) podSetRemoved(epKey(meta), false);
       const book = Object.assign({ id: ep ? (meta.pod.tv ? tvId : podId)(meta.pod.show, meta.pod.key) : uid(), addedAt: Date.now(), status: 'toread', rating: 0, startDate: '', endDate: '', notes: '', douban: '', goodreads: '', pos: null, progress: 0, lastRead: 0, size: file.size, fileName: ep ? meta.pod.key + '.json' : file.name, sample: !!file.sample }, meta);
       if (ep) await DB.put('files', { id: book.id, blob: new Blob([file], { type: 'application/json' }), sha: meta.sha }); else await DB.put('files', { id: book.id, blob: file });
@@ -1593,7 +1630,7 @@ function loadZip() {
   if (window.JSZip) return Promise.resolve(window.JSZip);
   return zipP || (zipP = new Promise((res, rej) => {
     const sc = document.createElement('script');
-    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+    sc.src = 'lib/jszip.min.js';
     sc.onload = () => res(window.JSZip);
     sc.onerror = () => { zipP = null; sc.remove(); rej(new Error('impossible de charger le lecteur EPUB (pas de connexion ?)')); };
     document.head.append(sc);
@@ -1603,7 +1640,7 @@ function loadPdfjs() {
   if (pdfjsP) return pdfjsP;
   pdfjsP = new Promise((res, rej) => {
     const sc = document.createElement('script');
-    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    sc.src = 'lib/pdf.min.js';
     sc.onload = () => { const L = window.pdfjsLib || window['pdfjs-dist/build/pdf']; L.GlobalWorkerOptions.workerSrc = new URL('lib/pdf.worker.min.js', location.href).href; res(L); };
     sc.onerror = () => { pdfjsP = null; rej(new Error('impossible de charger le lecteur PDF')); };
     document.head.append(sc);
@@ -5189,7 +5226,7 @@ const Sync = {
   async list() {
     const out = []; let pt = '';
     do {
-      const r = await (await this.g(`${DRIVE}?spaces=appDataFolder&pageSize=1000&fields=nextPageToken,files(id,name,size,modifiedTime)${pt ? '&pageToken=' + pt : ''}`)).json();
+      const r = await (await this.g(`${DRIVE}?spaces=appDataFolder&pageSize=1000&fields=nextPageToken,files(id,name,size,modifiedTime,version)${pt ? '&pageToken=' + pt : ''}`)).json();
       out.push(...(r.files || [])); pt = r.nextPageToken || '';
     } while (pt);
     return out;
@@ -5213,6 +5250,8 @@ const Sync = {
     files = files || await this.list(); const f = files.find(x => x.name === `book-${book.id}.${book.format}`);
     if (!f) return null;
     const blob = await (await this.download(f.id)).blob();
+    if (isEp(book) && book.pod?.sha && await gitSha(blob) !== book.pod.sha)
+      throw new Error('Transcription Drive en attente de mise à jour');
     const rec = { id: book.id, blob: new Blob([blob], { type: this.mime(book.format) }) };
     await DB.put('files', rec); StatsQ.add(book.id); return rec;
   },
@@ -5228,6 +5267,37 @@ const Sync = {
     const out = Object.assign({}, meta, { pos: pos.pos, progress: pos.progress, posAt: pos.posAt, lastRead: Math.max(a.lastRead || 0, b.lastRead || 0) });
     if (iv.length) out.readIv = iv; if (Object.keys(log).length) out.log = log;
     return out;
+  },
+  async syncEpisode(book, local, remote, name) {
+    const expected = book.pod.sha, have = local.sha || await gitSha(local.blob);
+    if (!remote) {
+      if (have !== expected) throw new Error('Transcription locale obsolète');
+      await this.upload(name, local.blob, this.mime(book.format));
+      return;
+    }
+    // A Drive file version only certifies the bytes that we actually checked.
+    const key = 'verified:' + book.id;
+    if (remote.version && have === expected) {
+      const proof = await DB.get('kv', key);
+      if (proof?.fileId === remote.id && proof.version === remote.version && proof.sha === expected) return;
+    }
+    const blob = await (await this.download(remote.id)).blob();
+    const got = await gitSha(blob);
+    if (got !== expected) {
+      if (!got || have !== expected) throw new Error('Transcription en attente de mise à jour');
+      await this.upload(name, local.blob, this.mime(book.format), remote.id);
+      if (await gitSha(await (await this.download(remote.id)).blob()) !== expected)
+        throw new Error('Échec de vérification de la transcription Drive');
+      return;
+    }
+    if (remote.version) await DB.put('kv', { k: key, fileId: remote.id, version: remote.version, sha: expected });
+    if (have === expected) return;
+    const current = await DB.get('files', book.id);
+    if (!current || (current.sha || await gitSha(current.blob)) !== have) return;
+    await DB.put('files', { id: book.id, blob: new Blob([blob], { type: 'application/json' }), sha: got });
+    await DB.del('kv', 'text:' + book.id);
+    await DB.patch('books', book.id, { stats: undefined }); StatsQ.add(book.id);
+    return true;
   },
   async run(interactive) {
     if (this.busy) { this.again = true; return; } this.busy = true; this.again = false; clearTimeout(this.timer);
@@ -5281,13 +5351,18 @@ const Sync = {
       }
       for (const [id, v] of Object.entries(vocab)) { const loc = lvm[id]; if (!loc || JSON.stringify(loc) !== JSON.stringify(v)) { await DB.put('vocab', v, { touch: false }); changed = true; } }
       // deletions made on this device while the sync ran must survive it
-      const tk2 = await DB.get('kv', 'tomb'); for (const [k, v] of Object.entries((tk2 && tk2.map) || {})) tomb[k] = Math.max(tomb[k] || 0, v);
+      const tk2 = await DB.get('kv', 'tomb');
+      for (const [k, v] of Object.entries(tk2?.map || {})) {
+        if (v <= (tk?.map?.[k] || 0)) continue; // already resolved against reimports
+        tomb[k] = Math.max(tomb[k] || 0, v);
+        delete books[k]; delete eps[k]; delete vocab[k];
+      }
+      await DB.saveTomb(tomb, tk2?.map || {});
       // the state (library, positions, vocabulary) goes first: a large book that fails to upload must not hold it back
       const body = JSON.stringify({ v: 1, books, vocab, tomb });
       if (!sf || body !== JSON.stringify({ v: 1, books: remote.books || {}, vocab: remote.vocab || {}, tomb: remote.tomb || {} }))
         await this.upload('shujia-state.json', new Blob([JSON.stringify({ v: 1, at: Date.now(), books, vocab, tomb })], { type: 'application/json' }), 'application/json', sf && sf.id);
       if (ef ? JSON.stringify(eps) !== remoteEpsWas : Object.keys(eps).length) await this.upload('shujia-episodes.json', new Blob([JSON.stringify({ v: 1, at: Date.now(), eps })], { type: 'application/json' }), 'application/json', ef && ef.id);
-      await DB.put('kv', { k: 'tomb', map: tomb });
       // covers and book files, each on its own
       const localFiles = new Set(await DB.keys('files')); let failed = 0;
       for (const b of [...Object.values(books), ...Object.values(eps)]) {
@@ -5296,17 +5371,11 @@ const Sync = {
           if (loc.cover && !byName.has(cn)) await this.upload(cn, loc.cover, 'image/jpeg');
           else if (!loc.cover && byName.has(cn)) { const cover = await (await this.download(byName.get(cn).id)).blob(); await DB.patch('books', b.id, { cover }); const old = coverURLs.get(b.id); if (old) { URL.revokeObjectURL(old); coverURLs.delete(b.id); } changed = true; }
           const fn = `book-${b.id}.${b.format}`;
-          if (localFiles.has(b.id) && !byName.has(fn)) { this.setStatus(`Envoi de « ${b.title} »…`); const f = await DB.get('files', b.id); if (f) await this.upload(fn, f.blob, this.mime(b.format)); }
-          // an episode updated on another device (its transcript replaced from the repo, e.g. English added): its record names the new one
-          else if (isEp(b) && b.pod && b.pod.sha && localFiles.has(b.id) && byName.has(fn)) {
-            const f = await DB.get('files', b.id), have = f && (f.sha || await gitSha(f.blob));
-            if (have && have !== b.pod.sha) {
-              const blob = await (await this.download(byName.get(fn).id)).blob(), got = await gitSha(blob);
-              if (got === b.pod.sha) { // else the Drive copy is not the new one yet: next sync
-                await DB.put('files', { id: b.id, blob: new Blob([blob], { type: 'application/json' }), sha: got }); await DB.del('kv', 'text:' + b.id);
-                await DB.patch('books', b.id, { stats: undefined }); StatsQ.add(b.id); changed = true;
-              }
-            }
+          if (localFiles.has(b.id) && (!byName.has(fn) || (isEp(b) && b.pod?.sha))) {
+            const f = await DB.get('files', b.id); if (!f) continue;
+            if (isEp(b) && b.pod?.sha) {
+              if (await this.syncEpisode(b, f, byName.get(fn), fn)) changed = true;
+            } else await this.upload(fn, f.blob, this.mime(b.format));
           }
         } catch (e) { console.warn('sync file', b.id, e); failed++; if (/reconnexion/.test(e.message)) throw e; }
       }
@@ -5473,7 +5542,7 @@ async function podAutoNow() {
   await podLoadCache();
   const quiet = Object.keys(PV.feeds).length > 0; // a list is already shown: no « Mise à jour… » line
   if (!quiet) { PV.msg = 'Mise à jour de la liste…'; PV.bad = false; podMsg(); }
-  let enAdded = 0; const replaced = [];
+  let enAdded = 0;
   try {
     const shows = await Pod.get('shows.json'); if (!Array.isArray(shows)) throw new Error('shows.json : liste attendue');
     PV.shows = shows.filter(x => x && x.id); DB.put('kv', { k: 'pod:shows', v: PV.shows }).catch(() => {});
@@ -5485,12 +5554,11 @@ async function podAutoNow() {
       PV.feeds[x.id] = feed; DB.put('kv', { k: 'pod:feed:' + x.id, v: feed }).catch(() => {});
       // stored transcripts of this show compared with the repo's: one folder listing for all of them
       const mine = all.filter(b => isPod(b) && b.pod.show === x.id && local.has(b.id));
-      enAdded += await epRefreshStored('pod', x.id, mine, replaced);
+      enAdded += await epRefreshStored('pod', x.id, mine);
     }
     PV.msg = ''; PV.bad = false; Pod.on() || Pod.check();
   } catch (e) { console.warn('podcasts', e); PV.msg = e.message + (Object.keys(PV.feeds).length ? ' Liste affichée : la dernière enregistrée.' : ''); PV.bad = true; }
   if (enAdded) toast(`Anglais ajouté : ${enAdded} épisode${enAdded > 1 ? 's' : ''}`);
-  podDropDrive(replaced);
   if (!$('#pod').hidden) await renderPod();
   if (!PV.bad) { await podPrefetch(); if (!$('#pod').hidden) await renderPod(); }
   if (!$('#pod').hidden && Object.keys(podPending()).length) podPoll(true); else podPollLater();
@@ -5498,7 +5566,7 @@ async function podAutoNow() {
 // git hash of a stored transcript (computed once, kept with the file)
 // stored transcripts of one show compared with the repo's (one folder listing): changed ones replaced, keeping words and
 // positions; the open episode gets its new file when closed. Returns how many gained English
-async function epRefreshStored(kind, show, mine, replaced) {
+async function epRefreshStored(kind, show, mine) {
   if (!mine.length) return 0;
   let enAdded = 0;
   const files = await Pod.list(`${epDir(kind)}/${show}`);
@@ -5510,7 +5578,7 @@ async function epRefreshStored(kind, show, mine, replaced) {
       const file = await podFetchFile(show, b.pod.key, kind);
       // never under the reader's feet: the open episode gets it when it is closed
       if (R.book && R.book.id === b.id) { PV.deferred[b.id] = { file, sha: remote }; continue; }
-      const r = await podPutFile(b.id, file); if (r) { replaced.push(b.id); if (r.enAdded) enAdded++; }
+      const r = await podPutFile(b.id, file); if (r) { if (r.enAdded) enAdded++; }
     } catch (e) { console.warn('episode update', b.id, e); if (e.offline) throw e; }
   }
   return enAdded;
@@ -5532,7 +5600,7 @@ async function podPutFile(id, file) {
   await DB.put('books', fresh); StatsQ.add(id);
   return { enAdded: !!(meta.pod.en && meta.pod.en.done > was) };
 }
-// the Drive copies of replaced transcripts: deleted, so the next sync sends the new ones (files are only sent when absent)
+// Only an explicit removal may delete a transcript from Drive.
 async function podDropDrive(ids) {
   if (!ids.length || !Sync.connected()) return;
   try { const fs = await Sync.list(), names = new Set(ids.map(id => `book-${id}.podcast`)); for (const f of fs) if (names.has(f.name)) await Sync.g(`${DRIVE}/${f.id}`, { method: 'DELETE' }); Sync.dirty(); }
@@ -5541,7 +5609,7 @@ async function podDropDrive(ids) {
 // the open episode was closed: its newer transcript is applied now
 async function podApplyDeferred(id) {
   const d = PV.deferred[id]; if (!d) return; delete PV.deferred[id];
-  try { const r = await podPutFile(id, d.file); if (r) { if (r.enAdded) toast('Anglais ajouté : 1 épisode'); await podDropDrive([id]); } }
+  try { const r = await podPutFile(id, d.file); if (r) { if (r.enAdded) toast('Anglais ajouté : 1 épisode'); } }
   catch (e) { console.warn('podcast update', id, e); }
   if (!$('#pod').hidden) renderPod();
   if (!$('#tv').hidden) renderTv();
@@ -5559,6 +5627,7 @@ function podEnsure(show, key, kind = 'pod') {
     // same record as a hand import; never opened: no position, lastRead 0 (openBook sets it)
     b = Object.assign({ id: (kind === 'tv' ? tvId : podId)(show, key), addedAt: Date.now(), status: 'toread', rating: 0, startDate: '', endDate: '', notes: '', douban: '', goodreads: '', pos: null, progress: 0, lastRead: 0, size: file.size, fileName: key + '.json', sample: false }, meta);
     delete b.sha;
+    if ((await DB.get('kv', 'tomb'))?.map?.[b.id]) b.updatedAt = Date.now();
     await DB.put('files', { id: b.id, blob: new Blob([file], { type: 'application/json' }), sha: meta.sha });
     await DB.put('books', b, { touch: false }); StatsQ.add(b.id);
     return b;
@@ -5832,7 +5901,7 @@ async function showTv() {
 async function tvAutoNow() {
   await tvLoadCache();
   if (!Object.keys(TVV.feeds).length) { TVV.msg = 'Mise à jour de la liste…'; TVV.bad = false; tvMsg(); }
-  let enAdded = 0; const replaced = [];
+  let enAdded = 0;
   try {
     let shows;
     try { shows = await Pod.get('tv.json'); } catch (e) { if (e.status === 404) shows = []; else throw e; } // no TV in the repo (yet)
@@ -5844,12 +5913,11 @@ async function tvAutoNow() {
       try { feed = await Pod.get(`tv/${x.id}/feed.json`); }
       catch (e) { if (e.status === 404) continue; throw e; }
       TVV.feeds[x.id] = feed; DB.put('kv', { k: 'tv:feed:' + x.id, v: feed }).catch(() => {});
-      enAdded += await epRefreshStored('tv', x.id, all.filter(b => isTv(b) && b.pod.show === x.id && local.has(b.id)), replaced);
+      enAdded += await epRefreshStored('tv', x.id, all.filter(b => isTv(b) && b.pod.show === x.id && local.has(b.id)));
     }
     TVV.msg = ''; TVV.bad = false;
   } catch (e) { console.warn('tv', e); TVV.msg = e.message + (Object.keys(TVV.feeds).length ? ' Liste affichée : la dernière enregistrée.' : ''); TVV.bad = true; }
   if (enAdded) toast(`Anglais ajouté : ${enAdded} épisode${enAdded > 1 ? 's' : ''}`);
-  podDropDrive(replaced);
   if (!$('#tv').hidden) await renderTv();
   if (!TVV.bad) { await tvPrefetch(); if (!$('#tv').hidden) await renderTv(); }
 }
