@@ -3801,6 +3801,8 @@ const JIAO_BEFORE = new Set('一 个 好 安稳 回笼 囫囵 懒 午 睡 睡不
 const ZHONG_CROP = new Set('菜 树 花 草 地 田 粮 粮食 庄稼 玉米 小麦 麦子 水稻 稻子 土豆 豆子 瓜 西瓜 果树 蔬菜 棉花 葡萄 白菜 萝卜 花生 黄瓜 茄子 辣椒 竹子 树苗 药材 烟叶'.split(' '));
 const REDO = new Set('做 写 画 说 讲 读 念 考 选 买 洗 装 修 盖 拍 唱 演 抄 算 印 来 回 返 逢 聚 游 访 披 燃 拾 排 弹 录 编 起'.split(' '));
 const LIANG_NEXT = /^(着|过|一下|体温|血压|身高|体重|尺寸|腰围|尺码|脉搏|距离|长度)$/;
+// verbs that end on the ground: 倒在地, 落在地, 扔在地, 坐在地 (the last character of the word before 在 / 于)
+const DI_FALL = new Set('倒落摔跌跪坐躺趴扔丢放掉洒撒铺瘫滚砸摊栽伏蹲埋插钉按压踩撂甩掷搁散泼淌溅坠垂扑撞'.split(''));
 const SOLO_READ = {
   得: (p, n, pp, nn, n3) => {
     if (p === SOLO_CUT || n === SOLO_CUT) return null;
@@ -3876,6 +3878,13 @@ const SOLO_READ = {
   // 应: yìng "answer" before 了 / 道 / 声 and 着 at the end (他应了一声, 应道, 应了那句老话, 嘴上应着); else yīng "should" (应着制式服装; 道 only at the end: 你应道个歉 yīng)
   应: (p, n, pp, nn) => (n === '道' && !nn) || /^(声|一声)$/.test(n) || (n === '了' && !/^[却结解断]/.test(nn)) || (n === '着' && (!nn || SOLO_PART.test(nn) || /^(说|道)$/.test(nn))) ? 'ying4' : null,
   // 宿: xiǔ "a night" after a number (待了一宿, 两宿没睡, 半宿); else sù
+  // 地: dì "the ground" only after a verb of falling, lying or putting + 在 / 于 when the clause ends right there (掉落在地，, 跪倒在地。,
+  // 瘫坐在地, 散落于地; the segmenter may glue the verb to 在: 掉落在 / 地). Never from 在 alone: 自在地， / 实在地， are de, cut as 自 / 在 / 地
+  地: (p, n, pp) => {
+    if (n || !p || p === SOLO_CUT) return null;
+    const q = p === '在' || p === '于' ? pp : /^.+[在于]$/.test(p) ? p.slice(0, -1) : null;
+    return q && q !== SOLO_CUT && DI_FALL.has(q[q.length - 1]) ? 'di4' : null;
+  },
   宿: (p, n, pp) => (SOLO_NUM.test(p) && p !== '七') || p === '整' ? 'xiu3' : null, // the stars, 东方七宿, 青龙七宿: xiù
   // 种: zhòng "plant" before 了 / 着 / 过 or a crop, and before 的 after a person (种了一棵树, 种玉米, 自己种的), not after 这 / 各 / a number
   // (the measure word zhǒng: 三种花, 不同种了); else zhǒng

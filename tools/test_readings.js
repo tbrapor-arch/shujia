@@ -541,6 +541,7 @@ for (const [ch, x] of Object.entries(KNOWN4)) CHARS[ch].known = x;
 // sentences is checked against test_readings.expect
 const REMOVED = {
   地: `
+di4 门锁一点点地掉落在地，|di4 书散落于地。|di4 他把书扔在地，转身就走|de5 她自由自在地，慢慢走着|de5 实实在在地，一点不假|de5 他好在地|de5 他们自在地聊天|di4t 他跪倒在地。
 di4 北京、上海等地|di4 他摔倒在地|di4 他把杯子摔在地|di4 树叶落了一地|di4 水洒了一地|di4 这是一块风水宝地|di4 安身之地|di4 他家有三亩地
 di4 这块地是我爷爷留下的|di4 他们多分了一份地|di4 立锥之地|di4 用武之地|di4 他被撂倒在地|di4 广东、福建等地都下了雨|di4 碎玻璃撒了一地
 di4 他一屁股坐在地|di4 他瘫坐在地，失声痛哭|di4t 北京、上海等地|di4t 樹葉落了一地|di4 每亩地能打多少粮食|di4 不计较一时一地的得失
